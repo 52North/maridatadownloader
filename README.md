@@ -103,6 +103,14 @@ BoxSubset(
     longitude=7.02,
     interpolate=True,
 )
+# By value, including the next grid point beyond each slice bound, so the requested range is covered
+# (e.g. for a time grid at :30 like hourly means)
+BoxSubset(
+    time=slice("2023-11-24T10:00:00", "2023-11-25T10:00:00"),
+    latitude=slice(51.5, 52.5),
+    longitude=slice(7.0, 7.5),
+    bracket=True,
+)
 # By index (xarray.Dataset.isel)
 BoxSubset(time=0, latitude=slice(0, 10), longitude=slice(0, 10), by="index")
 # Additional coordinates

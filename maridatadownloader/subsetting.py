@@ -54,7 +54,16 @@ class BoxSubset(Subset):
     :param method: For by='value', the method for inexact matches (e.g. 'nearest'). If interpolate=True, the
         interpolation method (default: 'linear').
     :param interpolate: Set to True to interpolate to off-grid values using xarray.Dataset.interp.
-        Slices are always applied with xarray.Dataset.sel.
+        Slices are never interpolated.
+    :param bracket: For by='value', set to True to extend each slice to the next grid point beyond each of its
+        bounds (if available), so the result covers the requested range and can be interpolated within it.
+        Slices need both bounds then. Example: for hourly means at :30 (00:30, 01:30, ...),
+        time=slice('06:00', '12:00') gives 06:30 ... 11:30 without bracketing, so 06:00 and 12:00 cannot be
+        interpolated. With bracketing, it gives 05:30 ... 12:30. A slice step (every n-th grid point) is applied
+        from the first bracketing point, and the slice is extended until it covers the stop bound. Note that
+        downloaders which subset on the server (e.g. ERA5 by area) only return grid points inside the requested
+        bounding box, so there is nothing beyond the spatial bounds to add. A range outside the coordinate gives an
+        empty result (as without bracketing).
     :param extra: Indexers for additional coordinates, e.g. {'depth': 0.494, 'height_above_ground': 10}
     :param options: Additional keyword arguments passed to the xarray method (e.g. tolerance)
     """
@@ -66,6 +75,7 @@ class BoxSubset(Subset):
     by: str = "value"
     method: str | None = None
     interpolate: bool = False
+    bracket: bool = False
     options: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -73,6 +83,13 @@ class BoxSubset(Subset):
             raise ValueError(f"'by' must be 'value' or 'index', got '{self.by}'")
         if self.interpolate and self.by == "index":
             raise ValueError("Interpolation cannot be applied with index subsetting")
+        if self.bracket and self.by == "index":
+            raise ValueError("Bracketing cannot be applied with index subsetting")
+        if self.bracket and any(
+            isinstance(value, slice) and (value.start is None or value.stop is None)
+            for value in self.indexers.values()
+        ):
+            raise ValueError("Bracketing requires slices with both bounds")
 
     @property
     def indexers(self) -> dict[str, Any]:
@@ -101,7 +118,16 @@ class BoxSubset(Subset):
             for name, value in indexers.items()
             if not isinstance(value, slice)
         }
-        if slices:
+        if slices and self.bracket:
+            # sel only returns grid points inside the slice, e.g. 06:30 ... 11:30 for slice('06:00', '12:00') and
+            # hourly means at :30. Select by index to add the points beyond the bounds (05:30 and 12:30).
+            dataset = dataset.isel(
+                {
+                    name: _bracketing_value_slice(dataset[name], value)
+                    for name, value in slices.items()
+                }
+            )
+        elif slices:
             dataset = dataset.sel(slices)
         if points:
             if self.interpolate:
@@ -135,6 +161,8 @@ class TrajectorySubset(Subset):
     Before the actual subsetting, the dataset is reduced to a sub cube which covers the trajectory including the
     next grid points beyond its bounds and a spatial buffer. Optionally, NaN values in the sub cube are filled
     (e.g. for ocean data with NaN values on land pixels) to avoid NaN values along trajectories close to coasts.
+    A ValueError is raised if the trajectory (including the buffer) lies entirely outside the dataset in any
+    dimension, e.g. a trajectory in 2025 and a dataset of 2024.
 
     :param time: sequence of times (timezone-naive values are interpreted as UTC)
     :param latitude: sequence of latitudes
@@ -144,7 +172,12 @@ class TrajectorySubset(Subset):
     :param interpolate: If True (default), use xarray.Dataset.interp so the result has the coordinates of the
         trajectory. If False, use xarray.Dataset.sel (inexact matches) so the result has the coordinates of the
         selected grid points.
-    :param buffer_deg: spatial buffer in degrees added to the sub cube
+    :param buffer_deg: spatial buffer in degrees added to the sub cube and the bounding box (bbox). Interpolation
+        doesn't need it because the sub cube already includes the next grid points beyond the trajectory. It is
+        needed (1) by downloaders which subset on the server with the bounding box (e.g. ERA5), because they only
+        return grid points inside it, so a point at 54.1° N with grid rows at 54.0 and 54.25 could not be
+        interpolated without a buffer, and (2) by fill_nan, which extrapolates from the valid cells in the sub cube
+        and finds none in rows which lie completely on land close to coasts if the sub cube is too small.
     :param fill_nan: Method used to fill NaN values in the sub cube via extrapolation (e.g. 'linear' or
         'nearest'). No filling is applied if None.
     :param extra: Indexers for additional coordinates, e.g. {'height_above_ground': 10}. These are applied as
@@ -203,6 +236,13 @@ class TrajectorySubset(Subset):
             for name, value_range in sub_cube_ranges.items()
             if name in dataset.dims
         }
+        outside = [
+            name for name, index in sub_cube.items() if index.stop == index.start
+        ]
+        if outside:
+            raise ValueError(
+                f"The trajectory lies outside the dataset's {outside} range"
+            )
         dataset = dataset.isel(sub_cube)
 
         extra = _dimension_indexers(dataset, self.extra)
@@ -273,17 +313,58 @@ def _bracketing_slice(coord: xarray.DataArray, value_min: Any, value_max: Any) -
     """
     Return an index slice of the 1D coordinate which covers [value_min, value_max] including the next coordinate
     values beyond the bounds (if available). Works with ascending and descending coordinates.
+
+    A range which doesn't overlap the coordinate gives an empty slice instead of the edge point, so the missing
+    data is noticed, e.g. latitudes 50 ... 55 and the range (60, 70) give no latitude. A partial overlap gives the
+    covered part, e.g. (54.5, 60) gives 54 and 55.
     """
     values = coord.values
     n = len(values)
     descending = n > 1 and values[0] > values[-1]
     if descending:
         values = values[::-1]
+    if n == 0 or value_max < values[0] or value_min > values[-1]:
+        return slice(0, 0)
     lower = max(np.searchsorted(values, value_min, side="right") - 1, 0)
     upper = min(np.searchsorted(values, value_max, side="left"), n - 1)
     if descending:
         lower, upper = n - 1 - upper, n - 1 - lower
     return slice(lower, upper + 1)
+
+
+def _bracketing_value_slice(coord: xarray.DataArray, value: slice) -> slice:
+    """
+    Return the bracketing index slice of the 1D coordinate for a value slice with both bounds (see
+    _bracketing_slice). The order of the bounds doesn't matter.
+
+    A step counts grid points, as for xarray.Dataset.sel, starting at the first bracketing point. The slice is
+    extended until a selected point lies beyond the stop bound (if available). Example: for hourly means at :30,
+    slice('06:00', '12:00', 3) gives 06:30 and 09:30 with sel, so 12:00 is not covered. With bracketing, it gives
+    05:30, 08:30, 11:30 and 14:30.
+    """
+    bounds = [_as_coordinate_value(coord, bound) for bound in (value.start, value.stop)]
+    index = _bracketing_slice(coord, min(bounds), max(bounds))
+    step = value.step
+    if step is None or step == 1 or index.stop == index.start:
+        return index
+    # The last bracketing point index.stop - 1 might lie between two selected points: extend to the next one
+    steps = -(-(index.stop - 1 - index.start) // step)  # ceil
+    last = min(index.start + steps * step, len(coord) - 1)
+    return slice(index.start, last + 1, step)
+
+
+def _as_coordinate_value(coord: xarray.DataArray, value: Any) -> Any:
+    """
+    Convert a slice bound to a value comparable with the coordinate values. Needed because np.searchsorted
+    cannot compare strings with datetime64 values, e.g. '2024-01-01T07:00+01:00' becomes
+    numpy.datetime64('2024-01-01T06:00') (naive UTC).
+    """
+    if np.issubdtype(coord.dtype, np.datetime64):
+        timestamp = pd.Timestamp(value)
+        if timestamp.tzinfo is not None:
+            timestamp = timestamp.tz_convert("UTC").tz_localize(None)
+        return timestamp.to_datetime64()
+    return value
 
 
 def _dimension_indexers(

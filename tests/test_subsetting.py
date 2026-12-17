@@ -63,6 +63,85 @@ class TestBoxSubset:
             BoxSubset(by="label")
         with pytest.raises(ValueError):
             BoxSubset(latitude=0, by="index", interpolate=True)
+        with pytest.raises(ValueError, match="index"):
+            BoxSubset(latitude=slice(0, 2), by="index", bracket=True)
+        with pytest.raises(ValueError, match="both bounds"):
+            BoxSubset(latitude=slice(50, None), bracket=True)
+
+    def test_bracket_offset_time_grid(self, dataset):
+        # Time grid at :30 (e.g. hourly means), so the requested bounds lie between grid points
+        dataset = dataset.assign_coords(time=dataset.time + pd.Timedelta(minutes=30))
+        time = slice("2024-01-01T03:00", "2024-01-01T09:00")
+        assert BoxSubset(time=time).apply(dataset).sizes["time"] == 2
+        result = BoxSubset(time=time, bracket=True).apply(dataset)
+        np.testing.assert_array_equal(
+            result.time.values,
+            pd.to_datetime(
+                [
+                    "2024-01-01T00:30",
+                    "2024-01-01T03:30",
+                    "2024-01-01T06:30",
+                    "2024-01-01T09:30",
+                ]
+            ),
+        )
+
+    @pytest.mark.parametrize(
+        "time, expected",
+        [
+            # 3-hourly from the point before the start until a point beyond the end
+            (
+                slice("2024-01-01T06:00", "2024-01-01T12:00", 3),
+                ["05:30", "08:30", "11:30", "14:30"],
+            ),
+            # the stepped series already ends at the last bracketing point
+            (
+                slice("2024-01-01T06:00", "2024-01-01T08:00", 3),
+                ["05:30", "08:30"],
+            ),
+            # not extended beyond the data: this dataset ends at 23:30, so the next stepped point (01:30 on the
+            # next day) is not available
+            (slice("2024-01-01T18:00", "2024-01-01T23:00", 4), ["17:30", "21:30"]),
+        ],
+    )
+    def test_bracket_with_step(self, time, expected):
+        # Hourly means at :30
+        times = pd.date_range("2024-01-01T00:30", periods=24, freq="h")
+        dataset = xarray.Dataset(
+            {"v": ("time", np.arange(24.0))}, coords={"time": times}
+        )
+        result = BoxSubset(time=time, bracket=True).apply(dataset)
+        assert list(result.time.dt.strftime("%H:%M").values) == expected
+
+    def test_bracket_timezone_aware_bounds(self, dataset):
+        start = datetime(2024, 1, 1, 4, tzinfo=timezone(timedelta(hours=1)))
+        result = BoxSubset(
+            time=slice(start, "2024-01-01T07:00+01:00"), bracket=True
+        ).apply(dataset)
+        np.testing.assert_array_equal(result.time.values, TIMES[1:3])
+
+    def test_bracket_latitude_longitude(self, dataset):
+        result = BoxSubset(
+            latitude=slice(51.5, 52.5), longitude=slice(2.2, 2.8), bracket=True
+        ).apply(dataset)
+        np.testing.assert_array_equal(result.latitude, [51, 52, 53])
+        np.testing.assert_array_equal(result.longitude, [2, 3])
+        # Bounds on grid points add nothing, and their order doesn't matter
+        result = BoxSubset(latitude=slice(53, 51), bracket=True).apply(dataset)
+        np.testing.assert_array_equal(result.latitude, [51, 52, 53])
+
+    def test_bracket_partial_and_no_overlap(self, dataset):
+        result = BoxSubset(latitude=slice(54.5, 60), bracket=True).apply(dataset)
+        np.testing.assert_array_equal(result.latitude, [54, 55])
+        result = BoxSubset(latitude=slice(60, 70), bracket=True).apply(dataset)
+        assert result.sizes["latitude"] == 0
+
+    def test_bracket_with_points(self, dataset):
+        result = BoxSubset(
+            latitude=slice(51.5, 52.5), longitude=2.4, method="nearest", bracket=True
+        ).apply(dataset)
+        np.testing.assert_array_equal(result.latitude, [51, 52, 53])
+        assert result.longitude.item() == 2
 
     def test_time_bounds(self):
         assert BoxSubset().time_bounds() is None
@@ -171,6 +250,23 @@ class TestTrajectorySubset:
             (1.1, 50.75, 4.75, 54.25)
         )
 
+    @pytest.mark.parametrize("interpolate", [True, False])
+    def test_trajectory_outside_dataset(self, dataset, interpolate):
+        with pytest.raises(ValueError, match="time"):
+            TrajectorySubset(
+                time=[t + timedelta(days=5) for t in self.times],
+                latitude=[51, 52, 53],
+                longitude=[2, 3, 4],
+                interpolate=interpolate,
+            ).apply(dataset)
+        with pytest.raises(ValueError, match="latitude"):
+            TrajectorySubset(
+                time=self.times,
+                latitude=[70, 71, 72],
+                longitude=[2, 3, 4],
+                interpolate=interpolate,
+            ).apply(dataset)
+
     def test_length_mismatch(self):
         with pytest.raises(ValueError):
             TrajectorySubset(time=self.times, latitude=[1, 2], longitude=[1, 2])
@@ -196,6 +292,8 @@ class TestTrajectorySubset:
         ((3.0, 4.0), [3, 4]),
         ((-5, 1.5), [0, 1, 2]),
         ((8.5, 20), [8, 9]),
+        ((20, 30), []),
+        ((-10, -5), []),
     ],
 )
 def test_bracketing_slice(values, value_range, expected):
