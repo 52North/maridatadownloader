@@ -180,6 +180,26 @@ dataset = era5.get_xarray_dataset(
 )
 ```
 
+#### Metadata
+
+`describe()` returns the commonly used variables of a dataset as `VariableInfo` objects (by variable name): CF
+standard name, units, dimensions and axes as returned by `get_xarray_dataset`. An axis is regular (`start`, `stop`,
+`step`), given by its `values` (e.g. levels), or, for time, given by `step` and `offset` (e.g. hourly means at :30:
+step 1 h, offset 30 min). The time range is not included because it moves with the current date for forecasts.
+
+```python
+gfs = get_downloader("gfs")
+info = gfs.describe()["u-component_of_wind_height_above_ground"]
+info.standard_name                         # 'eastward_wind'
+info.axes["time"].step                     # datetime.timedelta(seconds=10800)
+info.axes["height_above_ground"].values    # (10.0, 20.0, 30.0, 40.0, 50.0, 80.0, 100.0)
+```
+
+The metadata is static (`maridatadownloader/metadata.json`), so `describe()` needs no network access and works the
+same way for all downloaders, also for ERA5, which cannot be opened lazily. For ERA5, `request_name` is the CDS
+variable name to request a variable with. The script `scripts/update_metadata.py` compares the metadata with the
+live data sources and updates it with `--update` (see its docstring; CMEMS and ERA5 need credentials).
+
 #### Chunking
 
 The GFS and ETOPO downloaders can use chunking via dask. The chunk sizes are passed to `xarray.open_dataset`.
@@ -217,6 +237,8 @@ class DownloaderMySource(Downloader):
 ```
 
 The `request` holds the requested parameters and subset (`request.time_bounds()`, `request.bbox()`) and can be used to choose the data source, e.g. as the GFS downloader does for archived data.
+
+For `describe()`, add the dataset to `maridatadownloader/metadata.json` (key: the downloader name, or override `metadata_key`) and fill it with `scripts/update_metadata.py --update`.
 
 ### Tests
 

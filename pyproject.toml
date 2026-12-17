@@ -38,6 +38,9 @@ test = ["pytest"]
 [tool.setuptools.packages.find]
 include = ["maridatadownloader*"]
 
+[tool.setuptools.package-data]
+maridatadownloader = ["metadata.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [

@@ -44,6 +44,10 @@ class DownloaderCMEMS(Downloader):
         self.password = password
         self.open_kwargs = open_kwargs
 
+    @property
+    def metadata_key(self) -> str:
+        return f"{self.name}/{self.dataset_id}"
+
     def open_dataset(self, request: Request) -> xarray.Dataset:
         if self._dataset is None:
             # Imported here because importing the toolbox is slow

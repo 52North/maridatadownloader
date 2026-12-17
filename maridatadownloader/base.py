@@ -11,6 +11,7 @@ from typing import Any, ClassVar, Self
 import numpy as np
 import xarray
 
+from maridatadownloader.metadata import VariableInfo, describe_dataset
 from maridatadownloader.subsetting import Subset
 
 logger = logging.getLogger(__name__)
@@ -138,6 +139,23 @@ class Downloader(ABC):
         logger.info(f"Save dataset to '{path}'")
         dataset.to_netcdf(path, **to_netcdf_kwargs)
         return Path(path)
+
+    @property
+    def metadata_key(self) -> str:
+        """Key of the dataset in the static metadata (see `describe`)"""
+        return self.name
+
+    def describe(self) -> dict[str, VariableInfo]:
+        """
+        Return the variables of the dataset with their CF standard name, units, dimensions and axes, as returned by
+        `get_xarray_dataset`, by variable name.
+
+        The metadata is static (`maridatadownloader/metadata.json`), so no data source is accessed. It lists the
+        commonly used variables, not necessarily all variables of a data source, and no time range.
+
+        :raises ValueError: if there is no metadata for the dataset
+        """
+        return describe_dataset(self.metadata_key)
 
     def close(self) -> None:
         """Release resources of the source dataset"""
