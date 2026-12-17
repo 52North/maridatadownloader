@@ -217,8 +217,7 @@ def read_hf_data_positions(csv_file: str | PathLike) -> pd.DataFrame:
     df_positions.loc[is_west, "longitude"] = df_positions["longitude"][is_west] * -1
     is_south = df_positions["direction_y"] == "S"
     df_positions.loc[is_south, "latitude"] = df_positions["latitude"][is_south] * -1
-    df_positions.drop(columns=["direction_y", "direction_x"], inplace=True)
-    return df_positions
+    return df_positions.drop(columns=["direction_y", "direction_x"])
 
 
 def _enrich_trajectory_with_cmems_data(
