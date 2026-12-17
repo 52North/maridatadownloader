@@ -10,6 +10,7 @@ from maridatadownloader.utils import (
     open_xarray_dataset,
     rename_if_present,
     rename_numbered_variants,
+    set_cf_attributes,
     standardize_lat_lon,
 )
 
@@ -17,6 +18,22 @@ logger = logging.getLogger(__name__)
 
 # Some parameters use numbered coordinates, e.g. 'time1' instead of 'time'
 NUMBERED_COORDS = ("time", "reftime", "height_above_ground")
+
+# CF standard names of GFS variables (the source has none). Units are given by the source, except for the ice cover.
+# Variables without a matching CF standard name are left without one.
+CF_ATTRIBUTES = {
+    "Temperature_surface": {"standard_name": "surface_temperature"},
+    "Temperature_height_above_ground": {"standard_name": "air_temperature"},
+    "u-component_of_wind_height_above_ground": {"standard_name": "eastward_wind"},
+    "v-component_of_wind_height_above_ground": {"standard_name": "northward_wind"},
+    "Wind_speed_gust_surface": {"standard_name": "wind_speed_of_gust"},
+    "Pressure_reduced_to_MSL_msl": {"standard_name": "air_pressure_at_mean_sea_level"},
+    "Pressure_surface": {"standard_name": "surface_air_pressure"},
+    "Precipitation_rate_surface": {"standard_name": "precipitation_flux"},
+    "Visibility_surface": {"standard_name": "visibility_in_air"},
+    "Total_cloud_cover_entire_atmosphere": {"standard_name": "cloud_area_fraction"},
+    "Ice_cover_surface": {"standard_name": "sea_ice_area_fraction", "units": "1"},
+}
 
 
 @register("gfs")
@@ -75,6 +92,10 @@ class DownloaderGFS(Downloader):
         dataset = rename_if_present(dataset, {"lat": "latitude", "lon": "longitude"})
         dataset = rename_numbered_variants(dataset, NUMBERED_COORDS)
         return standardize_lat_lon(dataset)
+
+    def postprocess(self, dataset: xarray.Dataset, request: Request) -> xarray.Dataset:
+        """Add CF standard names (see CF_ATTRIBUTES)"""
+        return set_cf_attributes(dataset, CF_ATTRIBUTES)
 
     def close(self) -> None:
         super().close()

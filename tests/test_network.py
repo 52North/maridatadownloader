@@ -45,6 +45,10 @@ def test_gfs_forecast_trajectory():
     assert dataset["u-component_of_wind_height_above_ground"].dims == ("trajectory",)
     assert not dataset["Temperature_surface"].isnull().any()
     assert_decoded(dataset)
+    assert (
+        dataset["Temperature_surface"].attrs["standard_name"] == "surface_temperature"
+    )
+    assert dataset["u-component_of_wind_height_above_ground"].attrs["units"] == "m/s"
 
 
 def test_gfs_archive_box():
@@ -58,3 +62,23 @@ def test_gfs_archive_box():
     assert dataset.sizes["time"] == 2
     assert dataset.longitude.min() < 0 < dataset.longitude.max()
     assert_decoded(dataset)
+
+
+def test_cf_standard_names_exist():
+    """The standard names of the CF mappings are part of the current CF standard name table"""
+    import urllib.request
+    import xml.etree.ElementTree as ET
+
+    from maridatadownloader import cds, etopo, gfs
+
+    url = "https://cfconventions.org/Data/cf-standard-names/current/src/cf-standard-name-table.xml"
+    with urllib.request.urlopen(url, timeout=60) as response:
+        table = ET.parse(response).getroot()
+    names = {entry.get("id") for entry in table.iter("entry")}
+    names |= {alias.get("id") for alias in table.iter("alias")}
+    mapped = {
+        attrs["standard_name"]
+        for module in (gfs, etopo, cds)
+        for attrs in module.CF_ATTRIBUTES.values()
+    }
+    assert mapped - names == set()

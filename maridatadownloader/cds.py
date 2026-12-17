@@ -8,9 +8,34 @@ import xarray
 
 from maridatadownloader.base import Downloader, Request
 from maridatadownloader.registry import register
-from maridatadownloader.utils import rename_if_present, standardize_lat_lon
+from maridatadownloader.utils import (
+    rename_if_present,
+    set_cf_attributes,
+    standardize_lat_lon,
+)
 
 logger = logging.getLogger(__name__)
+
+# FIXME: this has not been verified with an actually downloaded dataset
+# CF standard names and units of ERA5 variables by their name in the NetCDF files (the short name). The names and
+# units follow the parameter listings of the ERA5 documentation, which gives no CF standard names. Units are only
+# set if the file has none.
+# Reference: https://confluence.ecmwf.int/spaces/CKB/pages/76414402/ERA5+data+documentation
+CF_ATTRIBUTES = {
+    "u10": {"standard_name": "eastward_wind", "units": "m s-1"},
+    "v10": {"standard_name": "northward_wind", "units": "m s-1"},
+    "t2m": {"standard_name": "air_temperature", "units": "K"},
+    "msl": {"standard_name": "air_pressure_at_mean_sea_level", "units": "Pa"},
+    "sp": {"standard_name": "surface_air_pressure", "units": "Pa"},
+    "sst": {"standard_name": "sea_surface_temperature", "units": "K"},
+    "siconc": {"standard_name": "sea_ice_area_fraction", "units": "1"},
+    "swh": {"standard_name": "sea_surface_wave_significant_height", "units": "m"},
+    "mwd": {"standard_name": "sea_surface_wave_from_direction", "units": "degree"},
+    "pp1d": {
+        "standard_name": "sea_surface_wave_period_at_variance_spectral_density_maximum",
+        "units": "s",
+    },
+}
 
 
 @register("era5")
@@ -107,3 +132,7 @@ class DownloaderERA5(Downloader):
         longitude. Convert them to ranges (-90, 90) for latitude and (-180, 180) for longitude.
         """
         return standardize_lat_lon(rename_if_present(dataset, {"valid_time": "time"}))
+
+    def postprocess(self, dataset: xarray.Dataset, request: Request) -> xarray.Dataset:
+        """Add CF standard names and missing units (see CF_ATTRIBUTES)"""
+        return set_cf_attributes(dataset, CF_ATTRIBUTES)

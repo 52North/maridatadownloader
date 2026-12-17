@@ -88,6 +88,8 @@ The datasets returned by all downloaders follow these conventions, independently
 - Longitude is ascending and defined from -180° to 180°
 - Data is decoded: packed values are scaled (`scale_factor`, `add_offset`) and fill values are NaN, so no
   variable carries these encoding attributes
+- Variables have a CF `standard_name` where one exists (added for GFS and ERA5, corrected for ETOPO: `z` is
+  `bedrock_altitude`) and `units`. Variable names stay those of the source.
 
 Subsets always use these names.
 

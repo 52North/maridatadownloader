@@ -4,9 +4,17 @@ import xarray
 
 from maridatadownloader.base import Downloader, Request
 from maridatadownloader.registry import register
-from maridatadownloader.utils import open_xarray_dataset, rename_if_present
+from maridatadownloader.utils import (
+    open_xarray_dataset,
+    rename_if_present,
+    set_cf_attributes,
+)
 
 logger = logging.getLogger(__name__)
+
+# The source names 'z' 'height', which in CF means the height above the surface. The bedrock elevation (also below the
+# sea, negative there) relative to the geoid is 'bedrock_altitude'.
+CF_ATTRIBUTES = {"z": {"standard_name": "bedrock_altitude", "units": "m"}}
 
 
 @register("etopo")
@@ -37,3 +45,7 @@ class DownloaderETOPO(Downloader):
 
     def normalize(self, dataset: xarray.Dataset, request: Request) -> xarray.Dataset:
         return rename_if_present(dataset, {"lat": "latitude", "lon": "longitude"})
+
+    def postprocess(self, dataset: xarray.Dataset, request: Request) -> xarray.Dataset:
+        """Correct the CF standard name of the elevation (see CF_ATTRIBUTES)"""
+        return set_cf_attributes(dataset, CF_ATTRIBUTES)

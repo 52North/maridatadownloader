@@ -126,3 +126,33 @@ def time_range(value: Any) -> tuple[datetime, datetime] | None:
         value = [value.start, value.stop]
     times = to_utc_index(value)
     return times.min().to_pydatetime(), times.max().to_pydatetime()
+
+
+def set_cf_attributes(
+    dataset: xarray.Dataset, attributes: dict[str, dict[str, str]]
+) -> xarray.Dataset:
+    """
+    Set CF attributes of data variables, e.g. {'u10': {'standard_name': 'eastward_wind', 'units': 'm s-1'}}.
+
+    'standard_name' is always set (the mapping knows the meaning of the source variable, and wrong names are
+    corrected), other attributes such as 'units' only if the variable has none or an empty one. Variables which are
+    not part of the dataset are ignored. The dataset is not modified in place.
+
+    References:
+     - https://cfconventions.org/Data/cf-standard-names/current/build/cf-standard-name-table.html
+    """
+    names = [name for name in attributes if name in dataset.data_vars]
+    if not names:
+        return dataset
+    dataset = dataset.copy(deep=False)
+    for name in names:
+        attrs = dict(attributes[name])
+        variable = dataset[name].variable
+        if "standard_name" in attrs:
+            variable.attrs["standard_name"] = attrs.pop("standard_name")
+        for key, value in attrs.items():
+            if not variable.attrs.get(
+                key
+            ):  # missing or empty, e.g. units='' for GFS ice cover
+                variable.attrs[key] = value
+    return dataset
