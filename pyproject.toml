@@ -40,8 +40,11 @@ include = ["maridatadownloader*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["network: tests which access remote data sources (run with '-m network')"]
-addopts = "-m 'not network'"
+markers = [
+    "network: tests which access remote data sources (run with '-m network')",
+    "credentials: tests which access remote data sources with credentials, e.g. CMEMS (run with '-m credentials')",
+]
+addopts = "-m 'not network and not credentials'"
 
 [tool.ruff]
 line-length = 88

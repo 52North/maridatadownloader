@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 import xarray
 
@@ -62,6 +63,19 @@ def test_without_parameters_and_subset(source):
     result = DummyDownloader(source).get_xarray_dataset()
     assert set(result.data_vars) == {"temperature", "pressure"}
     assert dict(result.sizes) == {"time": 5, "latitude": 6, "longitude": 8}
+
+
+def test_undecoded_data_is_rejected(source, tmp_path):
+    """A source which is opened without decoding (e.g. by a client library) is not returned undecoded"""
+    encoding = {"dtype": "int16", "scale_factor": 0.1, "_FillValue": -32767}
+    source.attrs = {}
+    source.to_netcdf(tmp_path / "packed.nc", encoding={"temperature": encoding})
+    with xarray.open_dataset(tmp_path / "packed.nc", mask_and_scale=False) as raw:
+        with pytest.raises(ValueError, match="not decoded.*temperature"):
+            DummyDownloader(raw).get_xarray_dataset()
+        # A NaN fill value is accepted (xarray writes it for float variables)
+        assert np.isnan(raw["pressure"].attrs["_FillValue"])
+        assert "pressure" in DummyDownloader(raw).get_xarray_dataset("pressure")
 
 
 def test_request_create():

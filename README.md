@@ -70,12 +70,24 @@ downloader.save_to_file("waves.nc", parameters=parameters, subset=subset)
 
 Use `available_downloaders()` to list the names which can be passed to `get_downloader`.
 
+#### Credentials
+
+Credentials can be passed to the downloader or are looked up by the client library of the data source:
+
+| Downloader | Arguments | Fallback if not passed |
+|---|---|---|
+| cmems | `username`, `password` | Credentials stored with `copernicusmarine login`, or the environment variables `COPERNICUSMARINE_SERVICE_USERNAME` and `COPERNICUSMARINE_SERVICE_PASSWORD`. If none are found, the toolbox asks for them interactively. |
+| era5 | `api_key` (personal access token of your CDS profile) | The environment variable `CDSAPI_KEY`, or the `key` entry of `~/.cdsapirc` (or of the file given by `CDSAPI_RC`) |
+| gfs, etopo | - | No credentials needed |
+
 #### Conventions
 
 The datasets returned by all downloaders follow these conventions, independently of the original file/dataset:
 - Coordinates are named "time", "latitude" and "longitude"
 - Latitude is ascending and defined from -90° to 90°
 - Longitude is ascending and defined from -180° to 180°
+- Data is decoded: packed values are scaled (`scale_factor`, `add_offset`) and fill values are NaN, so no
+  variable carries these encoding attributes
 
 Subsets always use these names.
 
@@ -152,10 +164,10 @@ Further reading:
 **Note on the ERA5 downloader**:
 The data is not lazy-loaded. Instead, a CDS request is built from the parameters and the time range and bounding box of the subset.
 Parameters have to be given as CDS variable names (e.g. `'10m_u_component_of_wind'`), while the returned dataset uses the short names (e.g. `'u10'`).
-The API key is the personal access token of your CDS profile.
+The API key is the personal access token of your CDS profile (see [Credentials](#credentials)).
 
 ```python
-era5 = get_downloader("era5", api_key="<personal-access-token>")
+era5 = get_downloader("era5")  # or get_downloader("era5", api_key="<personal-access-token>")
 dataset = era5.get_xarray_dataset(
     ["10m_u_component_of_wind"],
     BoxSubset(
@@ -209,7 +221,8 @@ The `request` holds the requested parameters and subset (`request.time_bounds()`
 ```
 pip install -e .[test]
 pytest              # offline tests
-pytest -m network   # smoke tests against the remote data sources (ETOPO, GFS)
+pytest -m network       # smoke tests against the remote data sources (ETOPO, GFS)
+pytest -m credentials   # smoke tests against remote data sources which need credentials (CMEMS)
 ```
 
 ### Funding

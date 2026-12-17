@@ -35,12 +35,13 @@ class DownloaderERA5(Downloader):
 
     def __init__(
         self,
-        api_key: str,
+        api_key: str | None = None,
         dataset_name: str = "reanalysis-era5-single-levels",
         product_type: str = "reanalysis",
     ) -> None:
         """
-        :param api_key: CDS personal access token
+        :param api_key: CDS personal access token. If None, cdsapi reads it from the environment variable
+            CDSAPI_KEY or from the 'key' entry of its configuration file (~/.cdsapirc or the path in CDSAPI_RC).
         :param dataset_name: CDS dataset name
         :param product_type: CDS product type
         """

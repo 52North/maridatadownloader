@@ -8,6 +8,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, ClassVar, Self
 
+import numpy as np
 import xarray
 
 from maridatadownloader.subsetting import Subset
@@ -19,6 +20,10 @@ logger = logging.getLogger(__name__)
 #  - https://github.com/pydata/xarray/issues/2822
 #  - https://github.com/Unidata/netcdf4-python/issues/1020
 RESERVED_NETCDF_ATTRS = ("_NCProperties", "_IsNetcdf4", "_SuperblockVersion")
+
+# Attributes which xarray moves to the encoding when decoding. If a returned variable still has one of them in its
+# attributes, it was not decoded (e.g. packed values are not scaled and fill values are not NaN).
+ENCODING_ATTRS = ("scale_factor", "add_offset", "_FillValue", "missing_value")
 
 
 @dataclass(frozen=True)
@@ -110,6 +115,7 @@ class Downloader(ABC):
         if subset is not None:
             dataset = subset.apply(dataset)
         dataset = self.postprocess(dataset, request)
+        _check_decoded(dataset, self.name)
         return _drop_reserved_netcdf_attrs(dataset)
 
     def save_to_file(
@@ -149,6 +155,40 @@ class Downloader(ABC):
         traceback: TracebackType | None,
     ) -> None:
         self.close()
+
+
+def _check_decoded(dataset: xarray.Dataset, downloader_name: str) -> None:
+    """
+    Raise a ValueError if a data variable is not decoded, i.e. still has encoding attributes. Only the attributes are
+    checked, so lazy data is not loaded.
+
+    Downloaders return decoded data (see the README). Most of them decode via xarray, but some sources are opened by
+    their own client library (e.g. the Copernicus Marine Toolbox), whose defaults could change.
+
+    A fill value which is NaN is accepted: the values are NaN where data is missing, also without decoding.
+    """
+    undecoded = {}
+    for name, variable in dataset.data_vars.items():
+        attrs = [
+            attr
+            for attr in ENCODING_ATTRS
+            if attr in variable.attrs and not _is_nan(variable.attrs[attr])
+        ]
+        if attrs:
+            undecoded[name] = attrs
+    if undecoded:
+        raise ValueError(
+            f"Downloader '{downloader_name}' returned variables which are not decoded (encoding attributes "
+            f"{undecoded}); decode them, e.g. with xarray.decode_cf"
+        )
+
+
+def _is_nan(value: Any) -> bool:
+    """Return True if the attribute value is a (scalar) NaN"""
+    try:
+        return bool(np.isnan(value))
+    except (TypeError, ValueError):
+        return False
 
 
 def _drop_reserved_netcdf_attrs(dataset: xarray.Dataset) -> xarray.Dataset:

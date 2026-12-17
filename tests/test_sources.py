@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -142,6 +143,28 @@ class TestERA5:
         assert (np.diff(result.latitude) > 0).all()
         assert (np.diff(result.longitude) > 0).all()
         assert result.longitude.min() >= -180 and result.longitude.max() < 180
+
+    @pytest.mark.parametrize("api_key", [None, "key"])
+    def test_api_key_is_optional(self, dataset, tmp_path, monkeypatch, api_key):
+        import cdsapi
+
+        dataset.to_netcdf(tmp_path / "era5.nc")
+        keys = []
+
+        class FakeClient:
+            def __init__(self, url, key):
+                keys.append(key)
+
+            def retrieve(self, name, request, target):
+                Path(target).write_bytes((tmp_path / "era5.nc").read_bytes())
+
+        monkeypatch.setattr(cdsapi, "Client", FakeClient)
+        # Without api_key, cdsapi looks up the key itself (CDSAPI_KEY or ~/.cdsapirc)
+        downloader = DownloaderERA5() if api_key is None else DownloaderERA5(api_key)
+        downloader.get_xarray_dataset(
+            "2m_temperature", BoxSubset(time=slice("2024-01-01", "2024-01-02"))
+        )
+        assert keys == [api_key]
 
     def test_parameters_are_not_selected_again(self, dataset):
         request = Request.create("10m_u_component_of_wind")

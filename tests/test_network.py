@@ -8,6 +8,15 @@ from maridatadownloader import BoxSubset, TrajectorySubset, get_downloader
 
 pytestmark = pytest.mark.network
 
+ENCODING_ATTRS = {"scale_factor", "add_offset", "_FillValue", "missing_value"}
+
+
+def assert_decoded(dataset):
+    """No variable is still packed or carries encoding attributes"""
+    for name, variable in dataset.data_vars.items():
+        assert variable.dtype.kind == "f", name
+        assert not ENCODING_ATTRS & set(variable.attrs), name
+
 
 def test_etopo_box(tmp_path):
     with get_downloader("etopo") as etopo:
@@ -16,6 +25,7 @@ def test_etopo_box(tmp_path):
         dataset = etopo.get_xarray_dataset(subset=subset)
     assert path.exists()
     assert dataset.sizes["latitude"] > 0 and dataset.sizes["longitude"] > 0
+    assert_decoded(dataset)
 
 
 def test_gfs_forecast_trajectory():
@@ -34,6 +44,7 @@ def test_gfs_forecast_trajectory():
     assert dataset["Temperature_surface"].dims == ("trajectory",)
     assert dataset["u-component_of_wind_height_above_ground"].dims == ("trajectory",)
     assert not dataset["Temperature_surface"].isnull().any()
+    assert_decoded(dataset)
 
 
 def test_gfs_archive_box():
@@ -46,3 +57,4 @@ def test_gfs_archive_box():
         dataset = gfs.get_xarray_dataset("Temperature_surface", subset).load()
     assert dataset.sizes["time"] == 2
     assert dataset.longitude.min() < 0 < dataset.longitude.max()
+    assert_decoded(dataset)
